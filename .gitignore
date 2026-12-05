@@ -1,0 +1,5 @@
+.DS_Store
+*.zip
+.claude/
+# Lab config and credentials (kubeconfig, client secret, cookie key) must never reach Git
+.lab/
