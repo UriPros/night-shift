@@ -323,6 +323,29 @@ Only if both checks pass does the action run. Every `401` and `403` also writes 
 
 ## 4. Infrastructure under different loads
 
+My baseline is the design of section 3: everything on one laptop with k3s, and one worker at a time. The numbers below are rough estimates, rounded on purpose. They come from two facts. One batch of 1,000 readings is about 50 KB, because the file with 100 batches is about 5 MB. And processing one batch (reading it, validating it, applying the rule and doing the commit) takes about 0.1 seconds, which is a careful guess, since the rule is only a comparison.
+
+The window is always the same, 2 hours between 06:00 and 08:00, and every batch has 1,000 readings.
+
+| Batches in 2 hours | Time with 1 worker | Likely bottleneck | Resources needed |
+|---|---|---|---|
+| 1 | under 1 second | waiting for the CronJob, up to 5 minutes | the baseline |
+| A few (10) | about 1 second | waiting for the CronJob | the baseline |
+| Tens (50) | about 5 seconds | nothing | the baseline |
+| Hundreds (100 today) | about 10 seconds | nothing | the baseline, under 1 GB of files in 6 months |
+| Thousands (5,000) | about 10 minutes | the disk of MinIO | a bigger MinIO disk, about 40 GB of files in 6 months, and 2 workers for margin |
+| Millions (1,000,000) | about 30 hours | one worker, the laptop, the storage and the database | about 30 workers in parallel on AWS, about 150 requests per second to the API, about 8 TB of files in 6 months |
+
+Up to hundreds of batches the baseline is more than enough. Today the whole night is about 10 seconds of work, and the files of 6 months are under 1 GB. So the disk of MinIO needs only a few GB with margin, and PostgreSQL and RabbitMQ need even less, because they only keep small rows and short messages.
+
+At thousands of batches one worker still fits in the window, because 10 minutes is far from 2 hours. The real limit here is the disk of MinIO, which grows to about 40 GB, so it needs a bigger disk. I would also run 2 workers at the same time as margin, in case my guess of 0.1 seconds per batch is too low. This is scaling horizontally (more workers) instead of vertically (a bigger machine), and it means changing the rule of section 3.4, where only one worker runs at a time. It is safe because the queue gives each message to one worker, and the key `(team_id, batch_id)` stops a second report if a message is repeated.
+
+At millions of batches one laptop is not possible. One worker would need about 30 hours, so to finish in 2 hours I need at least 15 workers, and about 30 to have margin. There would also be about 50 GB of new files every night and about 150 requests per second to the API. Here I would move to the AWS design of section 3.5, where EKS can add workers when the queue grows, S3 has no practical size limit and RDS can be made bigger.
+
+**Baseline against the alternative.** The alternative is to run on AWS from the first day. I keep the laptop as the baseline because it costs nothing, it is more than enough for today's load, and it is the same setup as the Phase 2 lab. AWS would cost money every month for capacity I do not need yet. Its main weakness is that the laptop is only one machine: if it breaks, everything stops, even with little load. I would move to AWS when the load goes past thousands of batches, or earlier if the system needs to keep working when one machine fails.
+
+**Cost.** These are orders of magnitude, not real prices. The laptop costs 0 €. The AWS design with today's load would cost around 200 € per month, mostly because EKS, RDS, Amazon MQ and the load balancer are running all the time. With millions of batches it would be around 1,000 € per month, for the bigger database, the workers and the 8 TB in S3.
+
 ---
 
 ## 5. Acceptance plan
