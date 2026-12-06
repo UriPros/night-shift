@@ -6,7 +6,7 @@ Evidence worksheet for *The private museum catalogue* PDF. The section numbers m
 
 **Predict.** How will you check that Floci is healthy? Which client will show that the cluster exists, and which will show that its node is Ready?
 
-Docker will show that Floci is running and healthy, without any errors, AWS CLI will show that the cluster exists, and kubectl will show that the node is ready.
+- Docker will show that Floci is running and healthy, without any errors, AWS CLI will show that the cluster exists, and kubectl will show that the node is ready.
 
 | Check | What I observed |
 | --- | --- |
@@ -17,13 +17,14 @@ Docker will show that Floci is running and healthy, without any errors, AWS CLI 
 | Catalogue image tags available inside the node | `museum-catalogue:v1`, `museum-catalogue:v2` and `museum-gate:v7.9.0`. The first try failed (see section 5), so I built them to `.tar` files and imported them |
 
 Why do AWS CLI and kubectl use different ports on the same laptop? 
+
 - Because they talk to two different programs. AWS CLI talks to Floci, which simulates AWS, on a specific port (this one being 14566). And, on the other hand, kubectl talks to the Kubernetes API of the node, which is another container, on another port (and this one 16550). Floci and the node can't listen on the same port of my laptop, so each one has its own. Floci created the cluster, but after that kubectl talks to the node directly.
 
 ## 2. Connect Nginx to an internal Service
 
 **Predict.** If the Service selector matched no Pods, what would you expect to find in its list of ready endpoints?
 
-The list would be empty, no Pod has the label that the Service is looking for, so there is no Pod to send the traffic to, and the request would fail. It would stay like this until a Pod with the right label is ready, for example after fixing the label.
+- The list would be empty, no Pod has the label that the Service is looking for, so there is no Pod to send the traffic to, and the request would fail. It would stay like this until a Pod with the right label is ready, for example after fixing the label.
 
 | Check | What I observed |
 | --- | --- |
@@ -34,25 +35,29 @@ The list would be empty, no Pod has the label that the Service is looking for, s
 
 ## 3. Give the invited researcher access
 
-**Predict.** Who can create an account? Which address should receive the sign-in response, and which path should open next when the researcher starts from the PDF bookmark? …
+**Predict.** Who can create an account? Which address should receive the sign-in response, and which path should open next when the researcher starts from the PDF bookmark?
+
+- Only an administrator should be able to create accounts, nobody can sign up alone and the researcher signs in on Floci (`127.0.0.1:14566`), not on the gate. After the sign-in, the browser goes back to the gate callback (`127.0.0.1:18080/oauth2/callback`) with a code, and then it opens the PDF again. And, on the other hand, the gate changes the code for the token by itself, from inside the cluster, so it uses `floci:4566`. If it used `127.0.0.1`, it would be calling itself, where there is no Floci, so it would fail.
 
 | Check | What I observed |
 | --- | --- |
-| Pool invitation policy, guest status and action that made the account ready | … |
-| Registered client grant, scopes and callback | … |
-| Gate readiness and Service types for the gate and catalogue | … |
-| Direct PDF request in an empty profile, including the first response and sign-in path | … |
-| Incorrect password, including the outcome and whether the PDF was accessible | … |
-| Successful sign-in, including the callback path, final path and document status | … |
-| PDF response headers (`Content-Type`, `X-Catalogue-Release`) and one detail read from the field card | … |
+| Pool invitation policy, guest status and action that made the account ready | The pool `museum` has `InviteOnly: true`, so only an admin can create users. The guest `museum-guest` is `CONFIRMED` and enabled. The step that made it ready was `admin-set-user-password --permanent`, because before that I didn't have any password to sign in with. In Floci the status was already `CONFIRMED` before setting the password. |
+| Registered client grant, scopes and callback | Grant `code`, scopes `openid` and `email`, and the callback is `http://127.0.0.1:18080/oauth2/callback`, the same as I predicted. |
+| Gate readiness and Service types for the gate and catalogue | The gate is ready (1 of 1). The two Services are `ClusterIP` (the catalogue on port `80` and the gate on port `8080`), so I can only reach them from inside the cluster, or with the port-forward. |
+| Direct PDF request in an empty profile, including the first response and sign-in path | The PDF gave a `302`, and it sent me to Floci, first to `/cognito-idp/oauth2/authorize` (`302`) and then to the sign-in page `/cognito-idp/login` (`200`). The PDF path was saved in the login URL, so the gate knows where to send me back. |
+| Incorrect password, including the outcome and whether the PDF was accessible | The login gave `400` and it said "Incorrect username or password". I stayed on the sign-in page, without the PDF. |
+| Successful sign-in, including the callback path, final path and document status | The login gave `302`, then it went to the gate callback `/oauth2/callback` (`302`), and then back to `/objects/field-card.pdf` with `200`. So I ended on the same PDF I opened at the start. |
+| PDF response headers (`Content-Type`, `X-Catalogue-Release`) and one detail read from the field card | `Content-Type: application/pdf` and `X-Catalogue-Release: v1`. The field card is `Q.17.04` (Needle Inlet), which is a folded sounding chart. And the index at `/` said `v1`. |
 
-Which request did the browser send to Floci? Which request did the gate send from inside Kubernetes? Explain how the token issuer and the token exchange endpoint appear in your configuration. …
+Which request did the browser send to Floci? Which request did the gate send from inside Kubernetes? Explain how the token issuer and the token exchange endpoint appear in your configuration.
+
+- The browser did the login on Floci (`127.0.0.1:14566`), and it opened the login page and sent my password. The gate changed the code for the token by itself, from inside the cluster, so it called Floci on `floci:4566`. To do this it uses the client secret, so Floci knows it is really the gate. In `gate.env` the issuer uses `127.0.0.1:14566`, because the gate doesn't call it, it only checks that the token says it comes from there. And for the token address it's the opposite, it uses `floci:4566` because the gate really calls it.
 
 ## 4. Publish and restore an edition
 
 | Stage | Predicted image and visitor outcomes | Observed Pod image and Deployment revision | Index edition and signed-in PDF status / release header | Fresh visitor status and destination path |
 | --- | --- | --- | --- | --- |
-| Initial release | Image `museum-catalogue:v1`, so the PDF comes from v1 and `X-Catalogue-Release` says `v1`. A signed-in visitor gets the PDF. A visitor with an empty profile is sent to sign in first | … | … | … |
+| Initial release | Image `museum-catalogue:v1`, so the PDF comes from v1 and `X-Catalogue-Release` says `v1`. A signed-in visitor gets the PDF. A visitor with an empty profile is sent to sign in first | Pod image `museum-catalogue:v1` (both Pods), Deployment revision `1` | Index says `v1`. Signed-in PDF `200` with `X-Catalogue-Release: v1` | `302` to Floci, ending on the sign-in page `/cognito-idp/login` |
 | Update | … | … | … | … |
 | Rollback | … | … | … | … |
 
