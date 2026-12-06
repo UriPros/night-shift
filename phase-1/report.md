@@ -1,7 +1,7 @@
 # Night Shift — Design report and acceptance plan
 
 Course: AI Infrastructure & Security (2026–2027) · Individual project
-Revision described: _commit hash, filled in at submission_
+Revision described: `3c7da4c`
 
 ---
 

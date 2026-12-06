@@ -7,7 +7,7 @@ Individual project. Statement: [project_statement.pdf](project_statement.pdf).
 | 1 | Night Shift design report, diagrams and acceptance plan | [phase-1/report.md](phase-1/report.md), [phase-1/diagrams/](phase-1/diagrams/), [phase-1/checkpoint.md](phase-1/checkpoint.md) |
 | 2 | Private museum catalogue lab: completed templates and evidence | [phase-2/starter/](phase-2/starter/), [phase-2/starter/EVIDENCE.md](phase-2/starter/EVIDENCE.md) |
 
-Submitted commit: _filled in at submission_
+Submitted commit: `3c7da4c`
 
 ## AI use (AIAS Level 3)
 
