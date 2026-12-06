@@ -216,6 +216,8 @@ The keys are what protect the result:
 - `content_sha256` is how the API decides between `200` and `409` on a retry. It compares the checksum of the new batch with the checksum of the attempt that produced the report. If they are the same, it is the same batch.
 - `audit_events` is not linked to the other tables on purpose. A denied request can name a batch that does not exist, and the events are kept for 1 year, longer than the reports. The API and the worker can only insert into it.
 
+To find one team's report, the reader asks for `GET /teams/{team_id}/batches/{batch_id}/report`, and the database finds it directly with the key `(team_id, batch_id)`. The event history works the same way: the auditor asks for `.../events`, and the database returns the audit events with that team and batch, in order of time.
+
 ### 3.2 Processing sequence
 
 This is a successful run, from the operator sending the batch to the report being published:
@@ -259,6 +261,7 @@ PostgreSQL, MinIO and RabbitMQ are StatefulSets, because they keep data. Each on
 The worker is a CronJob. Every 5 minutes it creates a Job, and the Job creates a pod that only exists while it is working (section 3.4).
 
 The passwords and keys are Kubernetes Secrets. The platform team creates them inside the cluster, and they never go into Git.
+
 ### 3.4 Execution lifecycle
 
 The worker is not always running. It is started by three Kubernetes objects, one inside the other.
@@ -274,6 +277,7 @@ The pod is what does the work. It starts, and while it is running it repeats the
 At the bottom of the diagram is the life of one message in RabbitMQ. It waits in the queue, a worker takes it, and it is only removed when the worker sends the ack after the commit. If the pod stops before the ack, the connection with RabbitMQ closes and the message goes back to the queue, so another pod can take it.
 
 I use a CronJob and not a pod that is always on because the batches all arrive at 06:00. A pod that is on all day would be doing nothing most of the time. And if the pod fails, Kubernetes starts another one on its own, which is the reason I chose Kubernetes in section 1.4.
+
 ### 3.5 AWS services
 
 On AWS the design is the same. Each local part is replaced by a managed AWS service, which means AWS keeps it running for me (section 1.5).
@@ -294,6 +298,7 @@ Everything is inside a VPC, which is my private network inside AWS. The load bal
 The operation I compare is the one from section 1.4, marked in red in the diagram: storing the original batch and reading it back. I store the same batch in MinIO and in S3, read it back from both, and check that the SHA-256 is the same. I also note how long each store takes.
 
 The managed sign-in fits at the start. Users sign in on the Cognito page, get a token and send it with every request to the load balancer. The API checks the token with the public keys of Cognito, the same way it does with Keycloak locally, so the API code does not change either.
+
 ### 3.6 Security
 
 This diagram follows one protected request, from the person who makes it to the API that decides if it is allowed.
@@ -350,10 +355,65 @@ At millions of batches one laptop is not possible. One worker would need about 3
 
 ## 5. Acceptance plan
 
+All the tests run on the local setup of section 3. For each one I say the input, the action, what I expect and the evidence I would look at. The evidence is never only what the API answers. I also check inside the system: the rows in PostgreSQL, the status of the batch or the audit events. If the API says "OK" but there are two reports in the database, the test fails.
+
 ### 5.1 Batch results
+
+Each operator uses a token of their own team.
+
+| Test | Input | Action | Expected output | Evidence |
+|---|---|---|---|---|
+| Threshold | `team-1`, `shift-01`: r1 = 7.9, r2 = 8.0, r3 = 8.1 | The operator submits the batch and reads the report after the worker runs | `202`, then `published`. 1 normal, 2 alerts (r2 and r3), rule v1 | The report, checked by hand against the rule (8.0 or more is an alert) |
+| Overlapping submissions | `04-multi-5.json`: five teams, the same `batch_id` `multi-5`, one reading each | The five operators submit at the same time | Five `202` and five reports. Alerts only for `team-2` (8.0) and `team-3` (8.1) | 5 rows in `reports` with `batch_id` = `multi-5` |
+| Replay | The same batch of `team-2`, without changes | The operator submits it again | `200 OK` with the existing report. Nothing is processed again | Still 5 reports, and no second `report.published` event |
+
+The overlapping test works because the key of a report is `(team_id, batch_id)`, not only `batch_id`. Five teams can use the same name for their batch and each one still gets its own report.
+
 ### 5.2 Recovery
+
+| Test | Input | Action | Expected output | Evidence |
+|---|---|---|---|---|
+| Interruption and replacement | The batch of `team-1`, `shift-01` | A batch takes about 0.1 seconds, so for this test the worker waits 30 seconds before the commit. During that time I delete the pod and wait for a new one. Then the reviewer reads the report | While the pod is down, `404`. After the retry, `200 OK` with one report, the same as in the threshold test | One row in `reports`, one `report.published` event, and 0 messages in the queue. The report survives because it lives in PostgreSQL, not in the pod |
+| Malformed batch | A batch of `team-1` where r3 is `"8.1"` (text, not a number) | The operator submits it and checks the status | `202`, because the API does not validate readings. Then `rejected` with `reading r3: vibration_mm_s must be a number`, and the report gives `404` | No row in `reports`, and a `batch.rejected` event |
+
+The interruption is before the commit, so the database cancels everything and RabbitMQ gives the message to the next pod (section 3.2). That is why there is still only one report at the end.
+
 ### 5.3 Access and audit
+
+**Every role and action.** This table is the matrix of section 2.1 with the answer I expect. Each cell has two answers: the first one for the user's own team, and the second one for another team. The worker has no account in Keycloak, so it has no token. If it called the API it would get `401`. It does its work with its own database and storage credentials (section 2.2), not through the API.
+
+| Action | Operator | Reviewer | Auditor | Worker |
+|---|---|---|---|---|
+| Submit a batch | `202` / `403` | `403` / `403` | `403` / `403` | `401` |
+| Retry a batch | `202`, `200` or `409` / `403` | `403` / `403` | `403` / `403` | `401` |
+| Track the status | `200` / `403` | `200` / `403` | `200` / `200` | `401` |
+| Read a report | `200` / `403` | `200` / `403` | `200` / `200` | `401` |
+| Acknowledge a report | `403` / `403` | `201` / `403` | `403` / `403` | `401` |
+| Read the audit events | `403` / `403` | `403` / `403` | `200` / `200` | `401` |
+| Read the original batch | `403` / `403` | `403` / `403` | `200` / `200` | `401` |
+
+Publishing a report has no endpoint, so no user can do it at all. Only the worker does it, with its database credentials. The evidence for the whole table is the answer code, and one `access.denied` event for each `401` and `403`.
+
+**The other cases.**
+
+| Test | Input | Action | Expected output | Evidence |
+|---|---|---|---|---|
+| Trusted and untrusted TLS | Two computers, one with the Night Shift CA installed and one without | Both call `https://api.nightshift.local` | With the CA, the API answers. Without it, the connection stops before anything is sent, so no token leaves the computer | `curl` shows the answer on the first one and a certificate error on the second |
+| Missing token | A request with no token | `GET .../report` | `401 Unauthorized` | An `access.denied` event with actor `anonymous` |
+| Denied, then authorised sign-off | The published report of `team-1`, `shift-01`. A token of the operator, then one of the reviewer, both of `team-1` | Each one sends `PUT .../acknowledgement` | The operator gets `403` and nothing changes. The reviewer gets `201` | An `access.denied` event, then `reviewer_id` and `acknowledged_at` filled in and a `report.acknowledged` event |
+| Repeated sign-off | The same report and reviewer | The reviewer sends the same `PUT` again | `200 OK`. Still one acknowledgement | `reviewer_id` and `acknowledged_at` unchanged, and an `acknowledgement.repeated` event |
+| What the auditor sees | A token of the auditor | `GET .../events` for `team-1`, `shift-01` | `200 OK` with the events in order of time | `batch.submitted`, `report.published`, `access.denied`, `report.acknowledged`, `acknowledgement.repeated` |
+
+So the auditor can see who submitted the batch, when the report was published, who tried to sign it without permission, who signed it and when, and that a second sign-off changed nothing. With the other two endpoints the auditor can also read the report and the original batch, to check the result again. The auditor cannot change anything, and the events never show tokens, passwords or readings.
 
 ---
 
 ## 6. AI use declaration (AIAS Level 3)
+
+I used Claude (Claude Opus 5.5).
+
+For the text in each section, Claude explained the topic to me and what I needed to know for that section. Once I understood it, I made the decisions for the section and explained to Claude with my own words, and then asked it to write the text based on what I explained before (from my text and my decisions). I reviewed it, asked for corrections, and answered questions about each section to check I can explain it.
+
+For the diagrams, Claude generated the draw.io diagrams from my decisions and text. I checked them and exported the images.
+
+For the calculations, Claude worked out the section 4 estimates, and I checked everything's right.

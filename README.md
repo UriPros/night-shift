@@ -1,6 +1,6 @@
 # Night Shift — AI Infrastructure & Security project (2026–2027)
 
-Individual project. Statement: [phase-1/project.pdf](phase-1/project.pdf).
+Individual project. Statement: [project_statement.pdf](project_statement.pdf).
 
 | Phase | What | Where |
 |---|---|---|
@@ -11,4 +11,4 @@ Submitted commit: _filled in at submission_
 
 ## AI use (AIAS Level 3)
 
-_To be completed: tool, the part it helped with, how I checked it, what I changed or accepted._
+I used Claude (Claude Opus) and I took the decisions, Claude wrote the text and diagrams from them, and I reviewed and checked everything. Details in [section 6 of the report](phase-1/report.md#6-ai-use-declaration-aias-level-3). Phase 2: _to be completed_.
