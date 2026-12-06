@@ -41,6 +41,8 @@ A result is complete when the report has the team, the batch, the rule version, 
 }
 ```
 
+The artifact version is the version of the worker that made the report, like `worker:1.0`, so if a report looks wrong we know which version produced it.
+
 An operator can check it by hand. r1 is 7.9, so it is normal. r2 is 8.0 and r3 is 8.1, so both are alerts. The report only becomes visible when all of it is stored. The reviewer never sees half of a report.
 
 ### 1.3 Retention
@@ -51,7 +53,7 @@ The original batch and the report are kept for 6 months. A dispute about a sign-
 
 The acknowledgement is kept as long as the report it belongs to, 6 months. An acknowledgement without its report does not mean anything.
 
-The audit events are kept for 1 year. They have to stay longer than the reports. If the audit events were deleted before the report, the auditor would see that a report was signed, but not who did it, when, or what happened before. Audit events are small, because they do not contain readings, credentials or tokens.
+The audit events are kept for 1 year. They have to stay longer than the reports, because a dispute can appear late. If they were deleted at the same time as the report, a late dispute would have no history at all. With 1 year, the auditor can still see who signed, when, and what happened before, like retries, rejections or denied attempts. Audit events are small, because they do not contain readings, credentials or tokens.
 
 After these periods the data is deleted.
 
@@ -73,7 +75,7 @@ The platform team is also the only one that creates user accounts and gives each
 
 The operators, the reviewers and the auditors do not operate anything. They only use the API, each one with their own permissions. They never connect directly to the database or the object storage.
 
-If the system ran on AWS, I would use managed services like S3, which means AWS keeps them running for me. AWS would take care of the parts underneath, like the physical machines behind S3 or the hardware of the database. I would still be responsible for the configuration, for who has access and for the data. AWS runs the service, but the correct result, the access rules and the recovery are still my job.
+If the system ran on AWS, I would use managed services like S3, which means AWS keeps them running for me. AWS would take care of the parts underneath, like the physical machines behind S3 or the hardware of the database. I would still be responsible for the configuration, for who has access and for the data.
 
 ### 1.6 Assumptions
 
@@ -110,7 +112,7 @@ Each cell says if the action is allowed or denied for that role, and when it is 
 
 The team of a user comes from their account, which only the platform team can create (section 1.5). The API reads the team from the access token and compares it with the team in the request. If they are different, the request is denied, even if the role is correct. An operator of team 2 can send batches for team 2, but not for team 5.
 
-The worker does not use the API and has no team. It only works on the batches it takes from the queue, and it reaches the database and the object storage with its own service credentials. Service credentials are like a username and password, but for a program instead of a person. Those credentials let it read original batches and write reports, but not write acknowledgements.
+The worker does not use the API and has no team. It only works on the batches it takes from the queue, and it reaches the database and the object storage with its own service credentials. Service credentials are like a username and password, but for a program instead of a person. Those credentials let it read original batches and write reports, but not sign off a report.
 
 The denial I want to justify is the operator acknowledging a report. The operator sends the batch, so if the operator could also sign off the report, one person could send and approve the same result, and nobody else would check it. The sign-off is only useful if it comes from a different person. For the same reason, the auditor cannot acknowledge anything either. If the auditor could change what they investigate, the audit would not be independent.
 
@@ -120,7 +122,7 @@ Users only talk to two places, and both use HTTPS on port 443. They sign in at K
 
 The other parts (PostgreSQL, MinIO and RabbitMQ, the queue) are internal. Users never reach them, only the API and the worker do.
 
-For each action I give who calls it, what they send, where it goes, what comes back and if the caller waits.
+For each action I give who calls it, what they send, where it goes and what comes back. In every action the caller waits for the answer, except when the operator submits a batch, where they only wait for the `202`, and when the worker processes it, where nobody waits.
 
 Each request to the API has a method and an address, and together they are called the endpoint. `GET` asks for something, `POST` sends something new, and `PUT` sets something to a value, so sending the same `PUT` twice leaves the same result as sending it once.
 
@@ -134,17 +136,17 @@ Each request to the API has a method and an address, and together they are calle
 
 Each attempt is saved separately, so a retry never deletes the evidence of the attempt before it.
 
-**Track the status of a batch.** The operator, the reviewer or the auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}`. The API answers `200 OK` with the status: `received`, `processing`, `published` or `rejected`. If it was rejected, the answer also has the diagnostic. The caller waits for the answer.
+**Track the status of a batch.** The operator, the reviewer or the auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}`. The API answers `200 OK` with the status: `received`, `processing`, `published` or `rejected`. If it was rejected, the answer also has the diagnostic.
 
-**Process a batch.** No user calls this. A Kubernetes CronJob starts the worker every 5 minutes. The worker takes a message from the queue. The queue is RabbitMQ, and it does not use HTTP but its own protocol, called AMQP. The message says which batch to process. The worker reads that batch from MinIO, validates it and applies the rule. Then it saves the report, or the rejection, in PostgreSQL in one transaction. The signal that the work is done is the commit of that transaction. Only after the commit does the worker tell the queue that the message is finished. If the worker stops before that, the message goes back to the queue and the next worker takes it. Nobody waits for the worker. The operator sees the result by tracking the status.
+**Process a batch.** No user calls this. A Kubernetes CronJob starts the worker every 5 minutes, and the worker takes from the queue the message that says which batch to process. The queue is RabbitMQ, which does not use HTTP but its own protocol, called AMQP. It reads the batch from MinIO, validates it, applies the rule and saves the result in PostgreSQL. Only when everything is saved does it tell the queue that the message is finished. The operator sees the result by tracking the status. The details, including what happens if the worker stops, are in section 3.2.
 
-**Read a report.** The operator, the reviewer or the auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/report`. The API answers `200 OK` with the report from section 1.2, or `404 Not Found` if it is not published yet. The caller waits for the answer.
+**Read a report.** The operator, the reviewer or the auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/report`. The API answers `200 OK` with the report from section 1.2, or `404 Not Found` if it is not published yet.
 
-**Acknowledge a report.** The reviewer sends the token to `PUT /teams/{team_id}/batches/{batch_id}/acknowledgement`. The first time, the API creates the acknowledgement and answers `201 Created`. If the reviewer clicks again, the API finds the one that already exists and answers `200 OK`, so there is only ever one. If the report is not published yet, the API answers `409 Conflict`. The reviewer waits for the answer.
+**Acknowledge a report.** The reviewer sends the token to `PUT /teams/{team_id}/batches/{batch_id}/acknowledgement`. The first time, the API creates the acknowledgement and answers `201 Created`. If the reviewer clicks again, the API finds the one that already exists and answers `200 OK`, so there is only ever one. If the report is not published yet, the API answers `409 Conflict`. It is a conflict and not a `404` because the batch exists, but its state does not allow a sign-off yet.
 
-**Read the audit events.** The auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/events`. The API answers `200 OK` with the events of that batch, in order of time. The auditor waits for the answer.
+**Read the audit events.** The auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/events`. The API answers `200 OK` with the events of that batch, in order of time.
 
-**Read the original batch.** The auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/attempts/{attempt_id}/original`. The API answers `200 OK` with the batch exactly as it arrived. The auditor waits for the answer.
+**Read the original batch.** The auditor sends the token to `GET /teams/{team_id}/batches/{batch_id}/attempts/{attempt_id}/original`. The API answers `200 OK` with the batch exactly as it arrived.
 
 Two answers are the same for every action. A request without a valid token gets `401 Unauthorized`. A request with a valid token but without permission for that action or that team gets `403 Forbidden`.
 
@@ -177,18 +179,145 @@ Each event has the time in UTC (universal time, which is the same everywhere and
 }
 ```
 
-The events never contain credentials, tokens or raw readings. A diagnostic can name a reading ID, like `r7`, but not its value. As I explained in section 1.3, the events are kept for 1 year, longer than the reports, so the auditor can still investigate a sign-off after the report has been deleted.
+The events never contain credentials, tokens or raw readings. As I explained in section 1.3, the events are kept for 1 year, longer than the reports, so the auditor can still investigate a sign-off after the report has been deleted.
 
 ---
 
 ## 3. Architecture design and diagrams
 
 ### 3.1 Data flow and database design
+
+To show where the data goes, I follow one reading: `r2` of batch `shift-01` from `team-2`, with a value of 8.0.
+
+![Data flow of one batch](diagrams/3.1-data-flow.png)
+
+1. The operator of team 2 sends the batch with their token to `POST /teams/team-2/batches`. The API checks the token and the team.
+2. The API saves the batch, exactly as it arrived, in MinIO, under `teams/team-2/batches/shift-01/attempts/a1.json`. Each attempt gets its own file, so a retry never overwrites the one before. At this point `r2` only exists inside this file.
+3. The API inserts a row in the `attempts` table with the name of the file and its SHA-256, and writes a `batch.submitted` audit event. Then it leaves a message in the queue that says "team-2, shift-01, attempt a1", and answers `202 Accepted`.
+4. The worker takes the message, marks the batch as `processing`, reads `a1.json` from MinIO and validates the whole batch. Then it applies the rule: `r2` is 8.0, so it is an alert.
+5. In one transaction, the worker inserts the report with `r2` in the alert IDs, changes the status of the batch to `published` and writes a `report.published` audit event. After the commit it tells the queue that the message is done.
+6. The reviewer of team 2 reads the report, sees `r2` in the alerts and signs it off. The API saves who signed and when inside the report, and writes a `report.acknowledged` audit event.
+
+If the batch is not valid, step 5 is different. In the same kind of transaction, the worker sets the attempt and the batch to `rejected`, saves the diagnostic and writes a `batch.rejected` event. No report is created.
+
+The readings are not copied into the database one by one. They stay in the original file in MinIO, and the database only keeps what the report needs: the counts and the IDs of the alerts. That is 100,000 readings per night that would be stored twice for nothing, and the original file is already the evidence the auditor uses.
+
+If any part restarts, almost nothing is lost. MinIO and PostgreSQL keep their data on a persistent volume, which is a disk that does not disappear when the pod restarts. RabbitMQ keeps its messages on disk too, and a message that was taken but not finished goes back to the queue. The only thing that is lost is what the worker had in memory, and all of that can be read again from MinIO.
+
+The database has five tables:
+
+![Database design](diagrams/3.1-data-model.png)
+
+The keys are what protect the result:
+
+- The key of `batches` is the team and the batch together, `(team_id, batch_id)`. `shift-01` of team 2 and `shift-01` of team 5 are two different batches.
+- The key of `reports` is the same pair. The database refuses a second report for the same batch, so a retry can never create a duplicate.
+- The sign-off is not a separate table. It is two columns of `reports`, `reviewer_id` and `acknowledged_at`. As I decided in section 1.3, a sign-off without its report means nothing and both are kept 6 months, so they go together. The first sign-off fills the two columns and the API answers `201 Created`. If the reviewer clicks again, the columns are already filled, nothing changes and the API answers `200 OK`.
+- `content_sha256` is how the API decides between `200` and `409` on a retry. It compares the checksum of the new batch with the checksum of the attempt that produced the report. If they are the same, it is the same batch.
+- `audit_events` is not linked to the other tables on purpose. A denied request can name a batch that does not exist, and the events are kept for 1 year, longer than the reports. The API and the worker can only insert into it.
+
 ### 3.2 Processing sequence
+
+This is a successful run, from the operator sending the batch to the report being published:
+
+![Processing sequence](diagrams/3.2-processing-sequence.png)
+
+The CronJob starts the worker every 5 minutes. The batches arrive at 06:00 and the reviewer needs them at 08:00, so a delay of 5 minutes does not matter. Starting it every minute would only start pods for nothing, because the queue is empty the rest of the day.
+
+When the worker takes a message, it first marks the batch as `processing`. This way the operator and the reviewer can see that someone is working on it, and not only that it was received.
+
+The report becomes visible at the commit. Before that, if the reviewer asks for it, the API answers `404 Not Found` and the status says `processing`. Because everything is in one transaction, the reviewer sees the whole report or nothing.
+
+If the worker stops before the commit, the database cancels the transaction, so there is no report and no half report. The worker never sent the ack, so RabbitMQ puts the message back in the queue. A new pod of the Job, or the next run of the CronJob, takes the same message and starts again from the beginning: it reads the file from MinIO again and does the whole processing again. Nothing was saved halfway, so starting again is safe.
+
+If the worker stops after the commit but before the ack, the report is already saved, but the message goes back to the queue. The next worker takes it, sees that a report already exists for that team and batch, and only sends the ack. It does not create a second report, and the database would refuse it anyway because of the key from section 3.1.
+
 ### 3.3 Network flow and topology
+
+The first diagram shows who opens a connection to whom, with the protocol and the port.
+
+![Network flow](diagrams/3.3-network-flow.png)
+
+From outside the cluster there is only one way in: port 443 of the Ingress. The Ingress is like the door of the cluster. It receives every HTTPS request, checks the TLS and sends it to the right place depending on the name in the address. `api.nightshift.local` goes to the API, and `auth.nightshift.local` goes to Keycloak. This is the only public entry point.
+
+Everything else is internal. Inside the cluster each part listens on its own port: the API and Keycloak on 8080, PostgreSQL on 5432, MinIO on 9000 and RabbitMQ on 5672. These ports can only be reached from inside the cluster, because each part has an internal address (a ClusterIP service) and not a public one.
+
+Sending a batch and looking up a report follow the same path. The operator or the reviewer goes to port 443 with HTTPS, the Ingress sends the request to the API on 8080, and the API talks to PostgreSQL, MinIO and RabbitMQ. To check the token, the API also asks Keycloak for its public keys. The worker is different: it only opens connections to the queue, MinIO and PostgreSQL, and nobody connects to it.
+
+Inside the cluster the traffic is not encrypted, but it never leaves the cluster. To limit it, I use a NetworkPolicy, which is a rule that says which pod can talk to which. Only the arrows in the diagram are allowed, and everything else is blocked. Without it, any pod could talk to the database.
+
+The second diagram shows where each part runs.
+
+![Topology](diagrams/3.3-topology.png)
+
+Everything runs on my laptop: Docker runs k3s, and k3s is a cluster of a single node. Inside there are two namespaces, which are like folders inside the cluster. `kube-system` has Traefik, the Ingress that comes with k3s. `nightshift` has my system.
+
+The API and Keycloak are Deployments. They do not keep data of their own, so if a pod stops, Kubernetes starts another one and nothing is lost. The API has 2 replicas, so if one stops at 07:59 the other one keeps answering the reviewer.
+
+PostgreSQL, MinIO and RabbitMQ are StatefulSets, because they keep data. Each one has its own disk, a PersistentVolumeClaim (PVC), that survives when the pod restarts. How big each disk has to be is in section 4.
+
+The worker is a CronJob. Every 5 minutes it creates a Job, and the Job creates a pod that only exists while it is working (section 3.4).
+
+The passwords and keys are Kubernetes Secrets. The platform team creates them inside the cluster, and they never go into Git.
 ### 3.4 Execution lifecycle
+
+The worker is not always running. It is started by three Kubernetes objects, one inside the other.
+
+![Execution lifecycle](diagrams/3.4-execution-lifecycle.png)
+
+The CronJob is like an alarm clock. Every 5 minutes it creates a Job. It never creates a new Job while the previous one is still running, so there are never two workers at the same time. With 100 batches per night one worker is enough, and this way the processing is easier to follow.
+
+The Job creates a pod and watches it. If the pod fails, the Job creates a new one, up to 3 times. If it fails 3 times in a row there is probably a real problem, so the Job stops. The batches stay as `received`, the operator sees it in the status, and the next run of the CronJob, 5 minutes later, tries again.
+
+The pod is what does the work. It starts, and while it is running it repeats the same loop: it takes a message, validates the batch, applies the rule, saves everything with one commit and sends the ack. When the queue is empty, the pod finishes without errors.
+
+At the bottom of the diagram is the life of one message in RabbitMQ. It waits in the queue, a worker takes it, and it is only removed when the worker sends the ack after the commit. If the pod stops before the ack, the connection with RabbitMQ closes and the message goes back to the queue, so another pod can take it.
+
+I use a CronJob and not a pod that is always on because the batches all arrive at 06:00. A pod that is on all day would be doing nothing most of the time. And if the pod fails, Kubernetes starts another one on its own, which is the reason I chose Kubernetes in section 1.4.
 ### 3.5 AWS services
+
+On AWS the design is the same. Each local part is replaced by a managed AWS service, which means AWS keeps it running for me (section 1.5).
+
+![The same system on AWS](diagrams/3.5-aws.png)
+
+These are the services and why I chose each one:
+
+- **Amazon EKS** replaces k3s. It is Kubernetes managed by AWS, so the API and the worker run the same way as locally, including the CronJob.
+- **Load Balancer** replaces Traefik. It is the HTTPS entry point on port 443, with the certificate, and the only part that can be reached from the internet.
+- **Amazon Cognito** replaces Keycloak. It keeps the users, their role and their team, and has its own sign-in page that gives the token.
+- **Amazon RDS for PostgreSQL** replaces the PostgreSQL pod. It is the same database, but AWS takes care of the machine and the backups.
+- **Amazon MQ** replaces the RabbitMQ pod. It runs RabbitMQ inside, so the worker code does not change. SQS, the queue of AWS, is cheaper, but I would have to change the worker, so I keep the same idea as with MinIO and S3.
+- **Amazon S3** replaces MinIO. It stores the original batch files.
+
+Everything is inside a VPC, which is my private network inside AWS. The load balancer is in a public subnet, because it is the only part users have to reach. EKS, RDS and Amazon MQ are in private subnets, so nobody can reach them from the internet. It is the same idea as locally, where only port 443 of the Ingress is open.
+
+The operation I compare is the one from section 1.4, marked in red in the diagram: storing the original batch and reading it back. I store the same batch in MinIO and in S3, read it back from both, and check that the SHA-256 is the same. I also note how long each store takes.
+
+The managed sign-in fits at the start. Users sign in on the Cognito page, get a token and send it with every request to the load balancer. The API checks the token with the public keys of Cognito, the same way it does with Keycloak locally, so the API code does not change either.
 ### 3.6 Security
+
+This diagram follows one protected request, from the person who makes it to the API that decides if it is allowed.
+
+![Security](diagrams/3.6-security.png)
+
+There are five roles in it. The caller is the person who makes the request, from a browser or a terminal. The HTTPS endpoint is the Ingress, at `https://api.nightshift.local` and `https://auth.nightshift.local`. The CA is the Night Shift CA, a local certificate authority. The token issuer is Keycloak. The enforcer is the API, which decides if the request is allowed.
+
+**Server identity.** The CA is like a notary: it signs the certificate of the server. The platform team installs the certificate of the CA in the computer of each user, so the computer trusts it. When the caller connects, the Ingress shows its certificate, and the caller checks three things:
+
+- The certificate is signed by the Night Shift CA, which it trusts. This is the chain: server certificate, then CA.
+- Today is inside the validity dates of the certificate.
+- The name in the certificate is the same as the address the caller wants to reach, for example `api.nightshift.local`.
+
+If one of the three fails, the connection stops, and no password or token is sent. The private key of the CA stays with the platform team and never goes into Git.
+
+**Sign-in with OIDC.** OIDC is the standard way to sign in to a service and get a token that proves who you are. The caller signs in at Keycloak with their password. The password only goes to Keycloak, never to the API. Keycloak gives back an access token. The token is signed by Keycloak, so nobody can change it, and it says who the user is, their role, their team, who issued it, who it is for and when it expires. It lasts 5 minutes, which is the default of Keycloak. If someone steals it, it only works for a short time, and the app renews it without the user noticing.
+
+**Token check in the API.** Every request to the API carries the token. The API does two checks:
+
+1. It checks the signature with the public keys of Keycloak, which it asks for once and keeps. It also checks who issued the token, who it is for and that it has not expired. If any of this fails, the answer is `401 Unauthorized`.
+2. It compares the role and the team in the token with the action and the team in the address. If they do not match, the answer is `403 Forbidden`.
+
+Only if both checks pass does the action run. Every `401` and `403` also writes an `access.denied` event in the audit trail (section 2.4).
 
 ---
 
