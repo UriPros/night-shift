@@ -58,10 +58,12 @@ Which request did the browser send to Floci? Which request did the gate send fro
 | Stage | Predicted image and visitor outcomes | Observed Pod image and Deployment revision | Index edition and signed-in PDF status / release header | Fresh visitor status and destination path |
 | --- | --- | --- | --- | --- |
 | Initial release | Image `museum-catalogue:v1`, so the PDF comes from v1 and `X-Catalogue-Release` says `v1`. A signed-in visitor gets the PDF. A visitor with an empty profile is sent to sign in first | Pod image `museum-catalogue:v1` (both Pods), Deployment revision `1` | Index says `v1`. Signed-in PDF `200` with `X-Catalogue-Release: v1` | `302` to Floci, ending on the sign-in page `/cognito-idp/login` |
-| Update | … | … | … | … |
-| Rollback | … | … | … | … |
+| Update | Image `museum-catalogue:v2`, so `X-Catalogue-Release` says `v2`. A signed-in visitor gets the same PDF, but from v2. A visitor with an empty profile is sent to sign in first | Pod image `museum-catalogue:v2` (both Pods), Deployment revision `2` | Index says `v2` with the new sentence about the sheltered landing. Signed-in PDF `200`, `application/pdf` with `X-Catalogue-Release: v2` | `302` to Floci, ending on the sign-in page `/cognito-idp/login` |
+| Rollback | Image `museum-catalogue:v1` again, because a rollback goes back to the version before, so `X-Catalogue-Release` says `v1`. I think the Deployment will be at revision `3`. A signed-in visitor gets the PDF from v1. A visitor with an empty profile is sent to sign in, because they still don't have a session | Pod image `museum-catalogue:v1` (both Pods), Deployment revision `3`. The history only showed revisions `2` and `3`, because revision `1` came back as `3` | Index says `v1` again, with the old text and without the sheltered landing sentence. Signed-in PDF `200`, `application/pdf` with `X-Catalogue-Release: v1` | Sent to the Floci sign-in page, without the PDF |
 
-Which visitor observation establishes that the earlier edition served the PDF again? Which observation establishes that the bookmark still required sign-in? If the first response after a rollout differed from a later one, describe both. …
+Which visitor observation establishes that the earlier edition served the PDF again? Which observation establishes that the bookmark still required sign-in? If the first response after a rollout differed from a later one, describe both.
+
+- The PDF headers after the rollback said `X-Catalogue-Release: v1`, and the index said `v1` again, so the earlier edition was serving the PDF. In the Guest profile the bookmark went to the Floci login page and not to the PDF, so it still needed sign-in. Right after each rollout there was still one old Pod closing, and a few seconds later only the new ones were left. But in the browser I always got the new edition the first time, I never saw the old one.
 
 ## 5. Clean up and submit
 
