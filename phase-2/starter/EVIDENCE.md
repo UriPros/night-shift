@@ -67,11 +67,40 @@ Which visitor observation establishes that the earlier edition served the PDF ag
 
 ## 5. Clean up and submit
 
-- **Clean checkout.** Give the working directory, guide sections in execution order, and any commands or changes specific to your run. Explain how to regenerate the local configuration. …
+- **Clean checkout.** Give the working directory, guide sections in execution order, and any commands or changes specific to your run. Explain how to regenerate the local configuration.
 
- Notes from my run (to finish at the end):
+  I ran everything from `phase-2/starter` (the folder with `compose.yaml`), in this order: 1.1 to 1.7, 2, 3.1 to 3.4, 4.1, 4.2 and 5. I used two terminals in section 4, one for the port-forward and one for the commands, and I ran the 1.2 block in both.
+
+  Changes from my run:
   - I ran the lab in `bash` (my default shell is zsh). My kubectl is v1.37, not v1.32, and it worked.
   - Step 1.4: I disconnected the node from `bridge` and restarted it. The API port was then `0.0.0.0:16550`, not `127.0.0.1:16550`, also after a second restart. Floci creates this container, so I couldn't change it.
-  - Step 1.7: the builds failed with my Docker Desktop (`"rewrite-timestamp" conflicts with "unpack"`). I saved each edition to a `.tar` file in `.lab/` and imported it into the node. For the gate I used `docker save --platform linux/arm64`.
-- **Cleanup.** What did the cluster listing and Docker checks show after teardown? …
-- **AIAS 3 declaration.** State any tool used, its task, how you checked its output, and what you accepted or changed. If you used no AI, say so. …
+  - Step 1.7: the builds failed with my Docker Desktop (`"rewrite-timestamp" conflicts with "unpack"`). I saved each edition to a `.tar` file in `.lab/` and imported it into the node, and for the gate I used `docker save --platform linux/arm64`:
+
+    ```
+    docker build --provenance=false --build-arg SOURCE_DATE_EPOCH=0 \
+      --output type=docker,dest=.lab/catalogue-v1.tar,rewrite-timestamp=true \
+      --build-arg RELEASE=v1 -t museum-catalogue:v1 catalogue
+    docker exec -i floci-aws-eks-museum-lab ctr -n k8s.io images import --local - < .lab/catalogue-v1.tar
+    docker save --platform linux/arm64 museum-gate:v7.9.0 \
+      | docker exec -i floci-aws-eks-museum-lab ctr -n k8s.io images import --local -
+    ```
+
+    (the same for `v2`). With a Docker that doesn't use the containerd image store, the commands from the guide should work as they are.
+
+  How to regenerate the local configuration: all the local files (the kubeconfig, the AWS profile, the IDs and the cookie key) are in `.lab/`, which is not in Git. And, on the other hand, the completed templates in `tasks/` are in Git, without any secret or ID. So a classmate only has to follow the guide from the start, the 1.2 block creates `.lab/` again and the next steps fill it. Every run gives new IDs and secrets, so `gate.env` has `@POOL_ID@` instead of a real ID, and step 3.3 puts the new one.
+
+- **Cleanup.** What did the cluster listing and Docker checks show after teardown?
+
+  `delete-cluster` gave `DELETING`, and after the wait the cluster list was empty (`"clusters": []`). `docker compose down --volumes` removed the Floci container, the `museum-lab-net` network and the `museum-lab_floci-data` volume. After that, `docker ps -a` and `docker volume ls` with `name=museum-lab` showed nothing. Then I deleted `.lab/` with `rm -r .lab`.
+
+- **AIAS 3 declaration.** State any tool used, its task, how you checked its output, and what you accepted or changed. If you used no AI, say so.
+
+  I used Claude (Claude Opus 5.5).
+
+  For the lab, Claude explained each step and command to me before I ran it, in order to understand the concepts applied in the lab, also, those concepts that I didn't fully understand, I clarified with Claude. I ran all the commands myself, in my terminal and my browser.
+
+  For the templates, in each input, I asked Claude for the basic structure it has and what possible words or input could go there, and after that, all the choices in the templates, like the labels, the Service type or the URLs of the gate, I made them myself, I wrote the text inside the templates.
+  
+  For the errors, Claude helped me understand the build error and the 0.0.0.0 port, and suggested the fix for the build (saving the images as .tar files). I checked it worked with crictl images, where the three images were there in the node and everything was fine.
+  
+  For the text, all the predictions and answers were mine, I told Claude in Catalan and without precision, and then, I asked Claude to help me put that in English and to write it clear in the EVIDENCE.md, all coming from what I explained to Claude beforehand. I reviewed it and corrected it if there was something that I didn't say in Catalan in the chat, so that in the EVIDENCE.md there are only things that I understood correctly and explained to Claude about the lab in Catalan.
