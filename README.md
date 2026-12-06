@@ -11,4 +11,4 @@ Submitted commit: _filled in at submission_
 
 ## AI use (AIAS Level 3)
 
-I used Claude (Claude Opus) and I took the decisions, Claude wrote the text and diagrams from them, and I reviewed and checked everything. Details in [section 6 of the report](phase-1/report.md#6-ai-use-declaration-aias-level-3). Phase 2: _to be completed_.
+I used Claude and I took the decisions, Claude wrote the text and diagrams from them, and I reviewed and checked everything. Details in [section 6 of the report](phase-1/report.md#6-ai-use-declaration-aias-level-3). Phase 2: I ran the lab myself, and Claude explained the steps, helped me with the errors and wrote the evidence text from my answers, and I checked that everything was correct. Details in [section 5 of EVIDENCE.md](phase-2/starter/EVIDENCE.md#5-clean-up-and-submit).
