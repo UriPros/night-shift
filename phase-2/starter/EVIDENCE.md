@@ -21,14 +21,16 @@ Why do AWS CLI and kubectl use different ports on the same laptop?
 
 ## 2. Connect Nginx to an internal Service
 
-**Predict.** If the Service selector matched no Pods, what would you expect to find in its list of ready endpoints? …
+**Predict.** If the Service selector matched no Pods, what would you expect to find in its list of ready endpoints?
+
+The list would be empty, no Pod has the label that the Service is looking for, so there is no Pod to send the traffic to, and the request would fail. It would stay like this until a Pod with the right label is ready, for example after fixing the label.
 
 | Check | What I observed |
 | --- | --- |
-| Deployment readiness and image tag | … |
-| Catalogue Service type, port and target port | … |
-| Pod labels and the Service selector that matched them | … |
-| Each ready Pod address and its matching Service endpoint address | … |
+| Deployment readiness and image tag | `successfully rolled out`, 2 of 2 Pods `1/1 Running`, both with `museum-catalogue:v1` |
+| Catalogue Service type, port and target port | `ClusterIP`, port `80`, target port `http`, which is `8080` in the Pod |
+| Pod labels and the Service selector that matched them | Both Pods have the label `app=catalogue`, and the Service selector is also `app=catalogue` |
+| Each ready Pod address and its matching Service endpoint address | The two Pods are `10.42.0.8` and `10.42.0.9`, and the Service endpoints are `10.42.0.8:8080` and `10.42.0.9:8080`, so both Pods match |
 
 ## 3. Give the invited researcher access
 
@@ -50,7 +52,7 @@ Which request did the browser send to Floci? Which request did the gate send fro
 
 | Stage | Predicted image and visitor outcomes | Observed Pod image and Deployment revision | Index edition and signed-in PDF status / release header | Fresh visitor status and destination path |
 | --- | --- | --- | --- | --- |
-| Initial release | … | … | … | … |
+| Initial release | Image `museum-catalogue:v1`, so the PDF comes from v1 and `X-Catalogue-Release` says `v1`. A signed-in visitor gets the PDF. A visitor with an empty profile is sent to sign in first | … | … | … |
 | Update | … | … | … | … |
 | Rollback | … | … | … | … |
 
